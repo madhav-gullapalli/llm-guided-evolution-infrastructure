@@ -12,11 +12,12 @@ from cfg.constants import *
 from utils.print_utils import box_print
 from llm_utils import (split_file, submit_mixtral, submit_mixtral_hf, 
                        llm_code_qc, str2bool, extract_note, generate_augmented_code, 
-                       clean_code_from_llm, retrieve_base_code)
+                       clean_code_from_llm, retrieve_base_code, build_elite_block)
 
 
 def augment_network(input_filename_x, input_filename_y, output_filename,
-                    top_p=0.15, llm_model=LLM_QWEN, temperature=0.1, apply_quality_control=False):
+                    top_p=0.15, llm_model=LLM_QWEN, temperature=0.1, apply_quality_control=False,
+                    elite_file=None, elite_fitness=None):
     """Augment Python Network Script.
     
     Parameters
@@ -65,6 +66,10 @@ def augment_network(input_filename_x, input_filename_y, output_filename,
 
     # Add code to be augmented
     txt2llm = template_txt.format(x.strip(), y.strip())
+    elite_txt = build_elite_block(elite_file, augment_idx, elite_fitness)
+    if elite_txt:
+        print(f'Adding elite reference example from {elite_file}', flush=True)
+        txt2llm = elite_txt + txt2llm
     # Generate augmented code
     code_from_llm = generate_augmented_code(txt2llm, augment_idx, apply_quality_control,
                                             top_p, llm_model, temperature)
@@ -122,6 +127,8 @@ if __name__ == "__main__":
     parser.add_argument('--top_p', type=float, default=0.15, help='Top P value for text generation')
     parser.add_argument('--temperature', type=float, default=0.1, help='Temperature value for text generation')
     parser.add_argument('--apply_quality_control', type=str2bool, default=False, help='Use LLM QC')
+    parser.add_argument('--elite_file', type=str, default=None, help='Elite individual shown as a reference example')
+    parser.add_argument('--elite_fitness', type=str, default=None, help='Fitness of the elite individual')
 
     # Parse the arguments
     args = parser.parse_args()
@@ -134,4 +141,6 @@ if __name__ == "__main__":
                     llm_model=args.llm_model,
                     temperature=args.temperature,
                     apply_quality_control=args.apply_quality_control,
+                    elite_file=args.elite_file,
+                    elite_fitness=args.elite_fitness,
                    )

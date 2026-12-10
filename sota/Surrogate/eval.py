@@ -41,6 +41,8 @@ parser.add_argument('--debug', action='store_true', help='stores trajectory_log 
 parser.add_argument('--model', type=str, default=DEFAULT_MODEL_MODULE, help='Model module name (LLM-GE evolved variant)')
 parser.add_argument('--variant_dir', type=str, default=DEFAULT_VARIANT_DIR, help='Directory where LLM-GE writes model variants')
 parser.add_argument('--epochs', type=int, default=100, help='Number of BANANAS search epochs')
+parser.add_argument('--num_init', type=int, default=50, help='Number of random warm-up architectures before the surrogate is used')
+parser.add_argument('--out_tag', type=str, default=None, help='Write run/results under this subfolder (offline re-evaluation; keeps LLM-GE fitness files untouched)')
 custom_args, remaining = parser.parse_known_args()
 
 # Update sys.argv to only contain args that NASLib's parser understands
@@ -60,6 +62,7 @@ from naslib.predictors.gp import VarSparseGPPredictor, GPPredictor
 from naslib.predictors.llm_enhanced_201 import LLM_NB201_Predictor 
 
 from naslib.optimizers.discrete.bananas import acquisition_functions as acq_funcs
+from naslib.optimizers.discrete.bananas import optimizer as bananas_opt
 
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -100,10 +103,13 @@ config.optimizer = ""
 config.search.seed = args.seed
 config.seed = args.seed
 config.save_arch_weights = False
-config.search.num_init = 50
+config.search.num_init = args.num_init
 config.search.k = 10
 config.search.epochs = args.epochs
 config.search.num_candidates = 100
+if args.out_tag:
+    SURROGATE_RUN_DIR = os.path.join(SURROGATE_RUN_DIR, args.out_tag)
+    SURROGATE_RESULTS_DIR = os.path.join(SURROGATE_RESULTS_DIR, args.out_tag)
 config.out_dir = os.path.join(SURROGATE_RUN_DIR, gene_id)
 config.debug_predictor = True
 config.search.num_ensemble = 3
@@ -295,10 +301,24 @@ def debug_new_epoch(self, epoch):
             # Calculate MSE (Mean Squared Error)
             mse = np.mean((np.array(self.test_accuracies) - mean_pred_scores) ** 2)
             
+            # Top-10% metrics: NAS mostly needs the best architectures ranked well.
+            # tau over the test architectures whose true accuracy is in the top 10%,
+            # and the share of that true top 10% the surrogate also puts in its own top 10%.
+            true_acc = np.array(self.test_accuracies)
+            n_top = max(2, int(round(0.1 * len(true_acc))))
+            true_top = np.argsort(true_acc)[-n_top:]
+            tau_top10, _ = kendalltau(true_acc[true_top], mean_pred_scores[true_top])
+            recall_top10 = len(set(true_top) & set(np.argsort(mean_pred_scores)[-n_top:])) / n_top
+
             # Log the metrics
             self.surrogate_test_metrics.append(tau)
             self.surrogate_test_metrics_mse.append(mse)
-            print(f"Epoch {epoch}: Surrogate Test Kendall Tau = {tau:.4f}, MSE = {mse:.6f}")
+            if not hasattr(self, "surrogate_test_metrics_top10"):
+                self.surrogate_test_metrics_top10, self.surrogate_test_metrics_recall10 = [], []
+            self.surrogate_test_metrics_top10.append(float(tau_top10))
+            self.surrogate_test_metrics_recall10.append(float(recall_top10))
+            print(f"Epoch {epoch}: Surrogate Test Kendall Tau = {tau:.4f}, MSE = {mse:.6f}, "
+                  f"Top-10% Tau = {tau_top10:.4f}, Top-10% recall = {recall_top10:.3f}")
 
         # 5. Evaluation
         print(f"[Debug] Evaluating architecture {len(self.next_batch)}...")
@@ -513,6 +533,8 @@ for i in range(NUM_TRIALS):
                 'epochs': epochs,
                 'kendall_tau': metrics_tau,
                 'mse': metrics_mse,
+                'kendall_tau_top10': getattr(optimizer, 'surrogate_test_metrics_top10', []),
+                'recall_top10': getattr(optimizer, 'surrogate_test_metrics_recall10', []),
                 'config_str': config.optimizer
             }
             

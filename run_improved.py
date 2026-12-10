@@ -210,6 +210,15 @@ def write_bash_script(llm_model,
         python_runline = f"uv run python {temp_text} --apply_quality_control '{QC_CHECK_BOOL}' --llm_model {llm_model}"
     else:
         raise ValueError("Invalid python_file argument")
+    if USE_ELITE_EXAMPLE and ELITE_EXAMPLE is not None:
+        elite_gene, elite_fitness = ELITE_EXAMPLE
+        elite_file = f'{VARIANT_DIR}/{MODEL}_{elite_gene}.py'
+        parent_genes = {gene_id_parent}
+        if input_filename_y is not None:
+            parent_genes.add(fetch_gene(input_filename_y))
+        # Skip when the elite is one of the parents: the LLM already sees that code.
+        if elite_gene not in parent_genes and os.path.exists(elite_file):
+            python_runline += f" --elite_file '{elite_file}' --elite_fitness '{elite_fitness}'"
     config = load_yaml()
     llm_tpl = config['llm_bash_script']
     placeholder_count = llm_tpl.count("{}")
@@ -1072,6 +1081,9 @@ toolbox.register("select", true_nsga2)
 # 40398682
 GEN_COUNT = -1
 TOP_N_GENES = None
+# Elite reference example (SPEA2, size 1) shown to mutation/crossover. Off unless LLMGE_ELITE_EXAMPLE=1.
+USE_ELITE_EXAMPLE = os.getenv('LLMGE_ELITE_EXAMPLE', '0').lower() in ('1', 'true', 'yes')
+ELITE_EXAMPLE = None
 LINKED_GENES = {}
 GLOBAL_DATA = {}
 GLOBAL_DATA_HIST = {}
@@ -1168,6 +1180,10 @@ if __name__ == "__main__":
         # that can invalidate an otherwise usable generation.
         elite_count = min(num_elites, len(population))
         TOP_N_GENES = tools.selSPEA2(population, min(NUM_EOT_ELITES, len(population)))
+        if USE_ELITE_EXAMPLE and population:
+            _elite = tools.selSPEA2(population, 1)[0]
+            ELITE_EXAMPLE = (_elite[0], ','.join(str(v) for v in _elite.fitness.values))
+            print(f"\t‣ Elite reference example: {ELITE_EXAMPLE[0]} fitness {ELITE_EXAMPLE[1]}")
 
         print_population(population, GLOBAL_DATA)
         # Select the next generation's parents

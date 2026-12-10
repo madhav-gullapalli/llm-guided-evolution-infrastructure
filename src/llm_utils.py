@@ -162,6 +162,33 @@ def split_file(filename):
 
     return parts
 
+def build_elite_block(elite_file, block_idx, elite_fitness=None):
+    """Return a prompt section showing the matching code block of an elite individual.
+
+    The elite is picked by the evolution loop (SPEA2, size 1) and passed in at run time,
+    so the example follows the run instead of being written into the template by hand.
+    Returns an empty string if the file or block is missing.
+    """
+    if not elite_file or not os.path.exists(elite_file):
+        return ''
+    parts = split_file(elite_file)
+    if block_idx is None or block_idx >= len(parts) or not parts[block_idx].strip():
+        return ''
+    fitness_txt = ''
+    if elite_fitness:
+        values = [v.strip() for v in str(elite_fitness).split(',')]
+        if len(values) == 2:
+            fitness_txt = f" It scored Kendall Tau {values[0]} and MSE {values[1]}."
+        else:
+            fitness_txt = f" Its fitness was {elite_fitness}."
+    return (
+        "Reference example: the same code block from one of the best individuals found so far in this run."
+        f"{fitness_txt}\n"
+        "Use it only as an example of what works well. Your main task is the one below: build on the "
+        "code you are asked to change, and do not copy the reference example.\n"
+        f"```python\n{parts[block_idx].strip()}\n```\n\n"
+    )
+
 def str2bool(v):
     if isinstance(v, bool):
         return v
