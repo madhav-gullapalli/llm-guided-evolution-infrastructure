@@ -1,0 +1,3 @@
+group,seeds,mean,std,best,median_evals_to_1pct,reached_1pct,mean_beats_95.02
+Original,10,94.943,0.107,95.062,53,10/10,no
+Coevolution,10,95.027,0.069,95.146,52,10/10,yes

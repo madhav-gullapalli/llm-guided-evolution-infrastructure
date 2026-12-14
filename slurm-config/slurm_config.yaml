@@ -1,0 +1,107 @@
+gpu_selection: H200
+islands_bash_script: '#!/bin/bash
+
+    #SBATCH --job-name=IslandsController
+
+    #SBATCH -N1 -n1 -c 2
+
+    #SBATCH --mem=16G
+
+    #SBATCH --time=7:00:00
+
+    #SBATCH --output=run_job_outputs/islands/Report_islands-%j.out
+
+    cd $SLURM_SUBMIT_DIR
+
+    echo "launching AIsurBL"
+
+    echo "Started on `/bin/hostname`"
+
+
+    module load cuda
+
+
+    export HF_HOME=/storage/ice-shared/vip-vvk/llm_storage/
+
+
+    # Run Python script
+
+    "$LLMGE_PYTHON" run_improved.py --checkpoints {} --global_path {} --llm_model {}
+    --prompt_group {}
+
+    '
+llm_bash_script: '#!/bin/bash
+
+    #SBATCH --job-name=llm_oper
+
+    #SBATCH -t 2:00:00
+
+    #SBATCH --mem 64G
+
+    #SBATCH -c 2
+
+    #SBATCH -N 1
+
+    #SBATCH --exclude=atl1-1-03-014-16-0,atl1-1-03-015-9-0
+
+    #SBATCH --output=run_job_outputs/evolution/slurm-%j.out
+
+    echo "Launching AIsurBL"
+
+    hostname
+
+
+    module load cuda
+
+    module load uv
+
+    export UV_CACHE_DIR="${TMPDIR:-${SLURM_TMPDIR:-/tmp}}/uv-cache-${SLURM_JOB_ID:-$$}"
+
+    mkdir -p "$UV_CACHE_DIR"
+
+    echo "Using UV cache: $UV_CACHE_DIR"
+
+
+    # Run Python script
+
+    {}
+
+    '
+python_bash_script: '#!/bin/bash
+
+    #SBATCH --job-name=evaluateGene
+
+    #SBATCH -t 0:30:00
+
+    #SBATCH --mem 32G
+
+    #SBATCH -c 12
+
+    #SBATCH -N 1
+
+    #SBATCH --exclude=atl1-1-03-014-16-0,atl1-1-03-015-9-0
+
+    #SBATCH --output=run_job_outputs/evaluation/slurm-%j.out
+
+    echo "Launching Python Evaluation"
+
+    hostname
+
+
+    module load cuda
+
+    module load uv
+
+    export UV_CACHE_DIR="${TMPDIR:-${SLURM_TMPDIR:-/tmp}}/uv-cache-${SLURM_JOB_ID:-$$}"
+
+    mkdir -p "$UV_CACHE_DIR"
+
+    echo "Using UV cache: $UV_CACHE_DIR"
+
+
+    # Run Python script
+
+    {}
+
+    '
+python_gpu_sbatch: "#SBATCH -p coe-gpu\n#SBATCH --gres=gpu:1\n#SBATCH -c 4\n"

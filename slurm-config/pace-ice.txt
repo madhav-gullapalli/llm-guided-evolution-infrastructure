@@ -1,0 +1,86 @@
+run.sh
+------
+#!/bin/bash
+#SBATCH --job-name=llm_opt
+#SBATCH -t 5:00:00              	
+#SBATCH --mem 64G
+#SBATCH -c 4                         
+#SBATCH -N 1
+#SBATCH --exclude=atl1-1-03-014-16-0
+#SBATCH --output=run_job_outputs/islands/slurm-%j.out
+------
+
+
+mixt.sh
+------
+#!/bin/bash
+#SBATCH --job-name=AIsur_x1
+#SBATCH -t 0:30:00
+#SBATCH --gres=gpu:1
+#SBATCH -C "H200"
+#SBATCH --mem 10G
+#SBATCH -c 48
+#SBATCH --exclude=atl1-1-03-014-16-0
+------
+
+
+llm-gpu
+------
+H200
+------
+
+
+python-bash-script
+------
+#!/bin/bash
+#SBATCH --job-name=evaluateGene
+#SBATCH -t 0:30:00
+#SBATCH --gres=gpu:h200:1
+#SBATCH --mem 64G
+#SBATCH -c 12
+#SBATCH -N 1
+#SBATCH --exclude=atl1-1-03-014-16-0
+#SBATCH --output=run_job_outputs/evaluation/slurm-%j.out
+------
+
+
+llm-bash-script
+------
+#!/bin/bash
+#SBATCH --job-name=llm_oper
+#SBATCH -t 2:00:00
+#SBATCH --mem 64G
+#SBATCH -c 2
+#SBATCH -N 1
+#SBATCH --exclude=atl1-1-03-014-16-0
+#SBATCH --output=run_job_outputs/evolution/slurm-%j.out
+------
+
+
+server-sh
+------
+#!/bin/bash
+#SBATCH --job-name=LLMGE01_Server
+#SBATCH -t 2:00:00
+#SBATCH --nodes=1
+#SBATCH --partition=coe-gpu
+#SBATCH --gres=gpu:h200:2
+#SBATCH --mem 160G
+#SBATCH -c 16
+#SBATCH --exclude=atl1-1-03-014-16-0
+#SBATCH --output=run_job_outputs/server/slurm-%j.out
+------
+
+
+island-controller
+------
+#!/bin/bash
+#SBATCH --job-name=IslandsController
+#SBATCH -N1 --ntasks-per-node=16
+#SBATCH --mem-per-gpu=16G
+#SBATCH --time=4:00:00
+#SBATCH --output=run_job_outputs/islands/Report_islands-%j.out
+#SBATCH --partition=coe-gpu
+#SBATCH --gres=gpu:h200:1
+#SBATCH --exclude=atl1-1-03-014-16-0
+------

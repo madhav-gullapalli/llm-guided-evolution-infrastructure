@@ -1,0 +1,216 @@
+import os
+import numpy as np
+import torch
+import platform
+import yaml
+from enum import IntEnum
+
+
+class EvolutionMode(IntEnum):
+    """Which explicit LLMGE artifact is allowed to evolve."""
+
+    SURROGATE_NB201 = 1
+    USE = 2
+    SURROGATE_NB301 = 3
+    PREDICTOR_ONLY = 5  # NB301 predictor evolves, search policy stays fixed.
+    BOTH = 4  # Reserved: the paired seed layout makes this a later extension.
+
+
+# Accept either the descriptive name or the historical numeric form.
+_evolution_mode_value = os.getenv("LLMGE_EVOLUTION_MODE", "SURROGATE_NB301").upper()
+evolution_mode = EvolutionMode[
+    _evolution_mode_value if not _evolution_mode_value.isdigit()
+    else EvolutionMode(int(_evolution_mode_value)).name
+]
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SOTA_ROOT = os.path.join(ROOT_DIR, 'sota/Surrogate')
+LLMGE_PYTHON = os.environ.get(
+    "LLMGE_PYTHON",
+    os.path.join(ROOT_DIR, ".venv/bin/python"),
+)
+# Both seed programs contain a concrete surrogate and a concrete usage
+# strategy.  Only their # --OPTION-- placement differs, so the unchanged
+# LLMGE block mutation pipeline selects the intended component.
+_seed_by_mode = {
+    EvolutionMode.SURROGATE_NB201: 'model.py',
+    EvolutionMode.USE: f"usage_{os.getenv('LLMGE_USAGE_SEED', 'bananas')}.py",
+    EvolutionMode.SURROGATE_NB301: 'model.py',
+    EvolutionMode.PREDICTOR_ONLY: 'model_predictor_only.py',
+    EvolutionMode.BOTH: 'model.py',  # reserved until paired mutation is added
+}
+SEED_NETWORK = os.path.join(SOTA_ROOT, _seed_by_mode[evolution_mode])
+MODEL = "model"
+DATA_PATH = SOTA_ROOT
+# Path to local LLM model path used by server.py for LLM operations
+MODEL_PATH = "/storage/ice-shared/vip-vvk/llm_storage/meta-llama/Llama-3.3-70B-Instruct/"
+VARIANT_DIR = os.path.join(SOTA_ROOT, "models/llmge_models") 
+TRAIN_FILE = os.path.join(SOTA_ROOT, "eval_seeds.py")  # averages eval.py over seeds
+_nb301_mode = evolution_mode in (
+    EvolutionMode.SURROGATE_NB301, EvolutionMode.USE, EvolutionMode.PREDICTOR_ONLY
+)
+SURROGATE_CORPUS_PATH = os.environ.get(
+    "SURROGATE_CORPUS_PATH",
+    (
+        os.path.join(
+            ROOT_DIR,
+            "embedding_scripts/Embedded_corpus/nb301_corpus_codebert_embeddings.pkl",
+        )
+        if _nb301_mode
+        else os.path.join(
+            ROOT_DIR,
+            "embedding_scripts/corpus_files/nb201_corpus_pytorch_corrected.csv",
+        )
+    ),
+)
+if not os.path.isfile(SURROGATE_CORPUS_PATH) and _nb301_mode:
+    _local_nb301_corpus = os.path.join(
+        ROOT_DIR,
+        "embedding_scripts/Embedded_corpus/nb301_corpus_codebert_embeddings.pkl",
+    )
+    if os.path.isfile(_local_nb301_corpus):
+        SURROGATE_CORPUS_PATH = _local_nb301_corpus
+SURROGATE_RUN_DIR = os.getenv("SURROGATE_RUN_DIR") or os.path.join(
+    SOTA_ROOT, "run_nb301" if _nb301_mode else "run_nb201"
+)
+SURROGATE_SEARCH_SPACE = "nasbench301" if _nb301_mode else "nasbench201"
+SURROGATE_RESULTS_DIR = os.getenv("SURROGATE_RESULTS_DIR") or os.path.join(SOTA_ROOT, "results")
+if SURROGATE_SEARCH_SPACE == "nasbench301":
+    SURROGATE_DATASET = "cifar10"
+else:
+    SURROGATE_DATASET = "cifar100"
+
+# Where Slurm job outputs are written (matches sbatch --output paths)
+SLURM_OUTPUT_PATH = "run_job_outputs/"
+
+# Prompt templates glob relative to the repository root.
+# Use NASLib-specific prompts so surrogate evolution is asked to improve
+# search guidance rather than Titanic classification behavior.
+DEFAULT_PROMPT_GROUP = "naslib/general"
+PROMPTS = f"templates/{DEFAULT_PROMPT_GROUP}/**/*.txt"
+
+# TODO: Adding this here, I think it's supposed to parse from the command line
+OUTPUT_DIR = os.getenv("LLMGE_OUTPUT_DIR", "titanic_test")
+# Differs from the original checkout so both servers can share a node.
+PORT = int(os.getenv("LLMGE_PORT", "12677"))
+# Sampling for generated code. Low values make the LLM repeat the same edit.
+LLM_TOP_P = float(os.getenv("LLMGE_TOP_P", "0.9"))
+LLM_TEMP_MIN = float(os.getenv("LLMGE_TEMP_MIN", "0.4"))
+LLM_TEMP_MAX = float(os.getenv("LLMGE_TEMP_MAX", "0.8"))
+LLM_MAX_NEW_TOKENS = int(os.getenv("LLM_MAX_NEW_TOKENS", "2400"))
+
+CLUSTER = "pace-ice"
+LLM_MODEL = 'llama3.3'
+PACE_ICE = True
+
+# Available LLM identifiers
+LLM_QWEN = 'qwen25'
+LLM_MIXTRAL = 'mixtral'
+LLM_LLAMA3 = 'llama3'
+LLM_GEMMA2 = 'gemma2'
+LLM_GEMMA3 = 'gemma3'
+LLM_DEEPSEEK = 'deepseek'
+LLM_GEMINI = 'gemini'
+
+# LLMs allowed for island runs
+ISLAND_LLMS = [LLM_QWEN, LLM_MIXTRAL, LLM_DEEPSEEK, LLM_LLAMA3]
+
+ENVIRONMENT_DIR = os.path.join(ROOT_DIR, ".venv")
+SLURM_CONFIG_DIR = os.path.join(ROOT_DIR, "slurm-config/")
+LOCAL_LLM = True
+HOSTNAME_DIR = os.getenv("LLMGE_HOSTNAME_FILE") or os.path.join(ROOT_DIR, "hostname.log")
+
+# Multi-island settings
+GLOBAL_DATA_PATH = "global_data"
+PROMPT_GROUP_TEMPLATE = "templates/{prompt_group}/**/*.txt"
+MAX_ISLANDS = len(ISLAND_LLMS)
+
+# Load SLURM templates from slurm_config.yaml (generated by slurm.py)
+_slurm_config_path = os.path.join(SLURM_CONFIG_DIR, 'slurm_config.yaml')
+if os.path.exists(_slurm_config_path):
+    with open(_slurm_config_path, 'r') as _f:
+        _slurm_config = yaml.safe_load(_f)
+    LLM_GPU = _slurm_config.get('gpu_selection', 'H200|H100')
+    PYTHON_BASH_SCRIPT_TEMPLATE = _slurm_config.get('python_bash_script', '')
+    LLM_BASH_SCRIPT_TEMPLATE = _slurm_config.get('llm_bash_script', '')
+    ISLANDS_BASH_SCRIPT_TEMPLATE = _slurm_config.get('islands_bash_script', '')
+else:
+    # Fallback defaults if slurm_config.yaml hasn't been generated yet
+    LLM_GPU = 'H200|H100'
+    PYTHON_BASH_SCRIPT_TEMPLATE = ''
+    LLM_BASH_SCRIPT_TEMPLATE = ''
+    ISLANDS_BASH_SCRIPT_TEMPLATE = ''
+
+INFERENCE_SUBMISSION = False
+
+LOCAL = False
+if LOCAL:
+    RUN_COMMAND = 'bash'
+    DELAYED_CHECK = False
+else: 
+    RUN_COMMAND = 'sbatch'
+    DELAYED_CHECK = True
+MACOS = platform.system() == "Darwin"
+RUNLINE_AMP = ''
+if torch.mps.is_available():
+    DEVICE = 'mps'
+    MACOS = True
+    RUNLINE_AMP = "-amp"
+elif torch.cuda.is_available():
+    DEVICE = 'cuda'
+else:
+    DEVICE = 'cpu'
+
+# resolves to {MODEL}_{gene_id}
+RUNLINE_TMP = '{}_{}'
+EVAL_RUNLINE = f"{LLMGE_PYTHON} {{}} --model {{}} --variant_dir {{VARIANT_DIR}}"
+"""
+Evolution Constants/Params
+"""
+FITNESS_WEIGHTS = (1.0, -1.0, 1.0)  # validation ranking, validation mse, search gain
+INVALID_FITNESS_MAX = tuple([float(x*np.inf*-1) for x in FITNESS_WEIGHTS])
+PLACEHOLDER_FITNESS = tuple([int(x*9999999999*-1) for x in FITNESS_WEIGHTS])
+NUM_EOT_ELITES = 10
+GENERATION = 0
+PROB_QC = 0.0
+PROB_EOT = 0.25
+num_generations = int(os.getenv("LLMGE_NUM_GENERATIONS", "5")) # Number of generations
+start_population_size = int(os.getenv("LLMGE_START_POPULATION_SIZE", "12"))  # Starting population size per island
+# start_population_size = 144   # Size of the population 124=72
+#population_size = 44 # with cx_prob (0.25) and mute_prob (0.7) you get about %50 successful turnover
+population_size = int(os.getenv("LLMGE_POPULATION_SIZE", "12")) # Bounded generation size
+crossover_probability = 0.35  # Probability of mating two individuals
+mutation_probability = 0.8 # Probability of mutating an individual
+num_elites = 5
+hof_size = 100
+max_gen_attempts = 5
+migration_gen = 1  # Run one LLM-GE generation per server/migration cycle
+"""
+Misc. Non-sense
+"""
+DNA_TXT = """
+⠀⠀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⣿⡇⠀⠀⠀⠀⠀⠀⠀⢀⣠⣤⣶⣶⠶⣶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⣀⣹⣟⣛⣛⣻⣿⣿⣿⡾⠟⢉⣴⠟⢁⣴⠋⣹⣷⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠈⠛⠛⣿⠉⢉⣩⠵⠚⠁⢀⡴⠛⠁⣠⠞⠁⣰⠏⠸⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⢻⣷⠋⠁⠀⢀⡴⠋⠀⢀⡴⠋⠀⣼⠃⠀⡼⢿⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⢻⣆⣠⡴⠋⠀⠀⣠⠟⠀⢀⡾⠁⠀⡼⠁⢸⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠻⣯⡀⠀⢀⡼⠃⠀⢠⡟⠀⢀⡾⠁⢀⣾⣧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠙⠻⣶⣟⡀⠀⣰⠏⠀⢀⡾⠁⠀⣼⢹⣿⣀⣤⣤⣴⠶⢿⡿⠛⢛⣷⢶⣤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠻⠿⠶⠶⠾⠷⠶⠿⠛⢻⣟⠉⣥⠟⠁⣠⠟⠀⢠⠞⠁⣄⡿⠻⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠸⣿⠞⠁⢀⡴⠋⠀⣴⠋⠀⣰⠟⠀⣤⡾⣷⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⡄⢠⠞⠁⢀⡾⠁⢀⡼⠃⢀⡴⠋⠀⢸⣧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠸⣷⠋⠀⣰⠏⠀⣠⠟⠀⣰⠟⠁⢀⡴⠛⣿⠀⠀⣀⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠻⣧⡼⠃⢀⡼⠋⢠⡞⠁⣠⣞⣋⣤⣶⣿⡟⠛⣿⠛⠛⣻⠟⠷⢶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠻⣦⣾⣤⣴⣯⡶⠾⠟⠛⠉⠉⠉⣿⡇⢠⡏⠀⣰⠏⠀⢀⣼⠋⠻⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⡾⠀⢰⠏⠀⢠⡞⠁⠀⣠⠞⢻⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⣷⠇⢠⠏⠀⣰⠋⠀⣠⠞⠁⠀⢀⣿⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡟⢠⠟⢀⡼⠁⣠⠞⠁⣀⣴⢾⣿⣤⣿⣦⣄⣀⡀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⣿⡟⣠⠏⣠⠞⣁⣴⣾⣿⣿⣿⣿⣿⣿⡏⢹⡏⠛⠳⣦⣄⡀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠻⢷⣾⣷⠿⠿⠛⠉⠀⠀⠈⠳⣬⣿⡟⣾⠁⠀⣼⠃⠉⠻⠆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢿⣧⡏⠀⣼⠃⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⣿⠁⡼⠁⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⣟⡼⠁⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡿⠁⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢙⣃⠀⠀
+"""

@@ -2,7 +2,17 @@
 2. Format the code in Markdown.
 3. Exclude setup/demonstration code.
 4. Retain original tensor input/output sizes.
-5. Provide full code.
-6. Must function with default settings.
+5. Provide a code example of your alterations.
+6. Provide full code.
+7. Must function with default settings.
+8. The target artifact contains both an NB301 surrogate predictor and a BANANAS search policy; make the selected code-block change affect the component shown in that block.
+9. When editing search-policy code, preserve the `SurrogateUsageOptimizer` interface used by the evaluator, keep candidate filtering and prediction outputs valid, and do not change the fixed evaluation budget.
+10. Prefer changes that improve held-out ranking and search gain over the same random-start architectures; do not use held-out report labels to select candidates.
+11. Preserve the NASLib predictor interface: the registered predictor must provide fit, query, and set_hyperparams methods; keep any hyperparameter keys used by fit initialized after ensemble hyperparameter updates.
+12. Keep PREDICTOR_KWARG_KEYS consistent with the runtime config; optional predictor parameters must not be indexed as required config keys. Use scipy.stats for Kendall tau rather than sklearn.metrics.
+13. Predictor feature_mode may only be "arch", "codebert" or "hybrid". Search-policy config may also set num_candidates, num_arches_to_mutate and max_mutations.
+14. Never use dataset_api, Metric, arch.query, test or report data, num_init, epochs, new_epoch or _set_scores; such code is rejected.
+15. Search-policy train_data is a Python list of evaluated model objects; do not call pandas-only methods such as .sample() on it. Use NumPy/list operations and preserve the evaluator's candidate and acquisition interfaces.
+16. Never set or change a random seed (seed, random_state, np.random.seed, RandomState, default_rng); such code is rejected because it only changes luck.
 
-A: Let us think step by step
+Let us think through this step by step:
